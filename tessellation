@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Tessellation Suite</title>
+    <style>
+        /* 全体の設定 */
+        body { 
+            margin: 0; padding: 0; 
+            overflow: hidden; 
+            background: #111; 
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+
+        /* --- おしゃれな切り替えタブ (Glassmorphism UI) --- */
+        #toolbar {
+            position: absolute; 
+            top: 20px; 
+            left: 50%; 
+            transform: translateX(-50%);
+            
+            display: flex; 
+            gap: 5px;
+            padding: 5px;
+            
+            background: rgba(40, 40, 40, 0.6); 
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            
+            border-radius: 30px;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            z-index: 1000;
+        }
+
+        .tab-btn {
+            background: transparent;
+            border: none;
+            color: #aaa;
+            padding: 8px 24px;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            border-radius: 20px;
+            transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+            letter-spacing: 0.05em;
+        }
+
+        .tab-btn:hover { color: #fff; }
+
+        .tab-btn.active {
+            background: #ffffff;
+            color: #000000;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+            transform: scale(1.05);
+        }
+
+        /* --- 画面エリア --- */
+        .screen-container {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+        }
+
+        iframe {
+            position: absolute; 
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            border: none; 
+            background: #fff;
+            opacity: 0;
+            visibility: hidden;
+            transition: opacity 0.6s ease, visibility 0.6s ease, transform 0.6s ease;
+            transform: scale(0.98); 
+        }
+
+        iframe.active {
+            opacity: 1;
+            visibility: visible;
+            transform: scale(1);
+            z-index: 1;
+        }
+    </style>
+</head>
+<body>
+
+<div id="toolbar">
+    <button class="tab-btn active" onclick="switchTab(0)">Square</button>
+    <button class="tab-btn" onclick="switchTab(1)">Triangle</button>
+</div>
+
+<div class="screen-container">
+    <iframe id="frame1" class="active"></iframe>
+    <iframe id="frame2"></iframe>
+</div>
+
+<textarea id="source1" style="display:none;">
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <style>
+        body { margin: 0; overflow: hidden; background: #ffffff; touch-action: none; }
+        canvas { display: block; }
+        #ui {
+            position: absolute; bottom: 30px; left: 0; width: 100%;
+            text-align: center; pointer-events: none;
+            font-family: sans-serif; font-size: 14px;
+        }
+        .btn {
+            background: #000000; 
+            padding: 10px 24px; border-radius: 30px; 
+            color: #ffffff; font-weight: bold;
+            border: none;
+            pointer-events: auto; cursor: pointer;
+            user-select: none;
+            display: inline-block; margin: 0 8px;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.2); 
+            font-size: 12px;
+        }
+        .btn:active { transform: scale(0.95); background: #333; }
+        .hint { display: block; margin-bottom: 15px; font-size: 11px; color: #aaa; letter-spacing: 1px; }
+    </style>
+</head>
+<body>
+<div id="ui">
+    <span class="hint">UNDO: Cmd/Ctrl+Z</span>
+    <span class="btn" onclick="undo()">UNDO</span>
+    <span class="btn" onclick="resetShape()">RESET</span>
+    <span class="btn" onclick="saveImage()">SAVE</span>
+</div>
+<canvas id="myCanvas"></canvas>
+<script>
+    const canvas = document.getElementById('myCanvas');
+    const ctx = canvas.getContext('2d');
+    let width, height;
+    const tileSize = 120;
+    let edgeBottom = []; let edgeLeft = [];
+    let historyStack = []; let isDragging = false; let dragMode = null; let currentPath = [];
+
+    function initShapes() {
+        edgeBottom = [{x:0, y:tileSize}, {x:tileSize, y:tileSize}];
+        edgeLeft = [{x:0, y:0}, {x:0, y:tileSize}];
+        historyStack = [];
+        draw();
+    }
+    function resize() {
+        width = window.innerWidth; height = window.innerHeight;
+        canvas.width = width; canvas.height = height;
+        draw();
+    }
+    window.addEventListener('resize', resize);
+    function getCenter() { return { x: width/2, y: height/2 }; }
+    function saveState() {
+        const state = { bottom: JSON.parse(JSON.stringify(edgeBottom)), left: JSON.parse(JSON.stringify(edgeLeft)) };
+        historyStack.push(state);
+        if (historyStack.length > 50) historyStack.shift();
+    }
+    function undo() {
+        if (historyStack.length === 0) return;
+        const prevState = historyStack.pop();
+        edgeBottom = prevState.bottom; edgeLeft = prevState.left;
+        draw();
+    }
+    function saveImage() {
+        const ui = document.getElementById('ui'); ui.style.display = 'none'; draw(true); 
+        const link = document.createElement('a');
+        link.download = "mono-tessellation-" + Date.now() + ".png";
+        link.href = canvas.toDataURL("image/png");
+        link.click();
+        draw(false); ui.style.display = 'block';
+    }
+    window.addEventListener('keydown', (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key === 'z') { e.preventDefault(); undo(); }
+    });
+    function draw(isExporting = false) {
+        ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, width, height);
+        const center = getCenter(); const poly = getPolygon();
+        const rangeX = Math.ceil(width / tileSize / 2) + 1;
+        const rangeY = Math.ceil(height / tileSize / 2) + 1;
+        for(let i = -rangeX; i <= rangeX; i++) {
+            for(let j = -rangeY; j <= rangeY; j++) {
+                const offsetX = center.x - (tileSize/2) + i * tileSize;
+                const offsetY = center.y - (tileSize/2) + j * tileSize;
+                ctx.save(); ctx.translate(offsetX, offsetY);
+                ctx.beginPath();
+                if(poly.length > 0) {
+                    ctx.moveTo(poly[0].x, poly[0].y);
+                    for(let k=1; k<poly.length; k++) { ctx.lineTo(poly[k].x, poly[k].y); }
+                }
+                ctx.closePath();
+                const isBlackTile = (Math.abs(i) + Math.abs(j)) % 2 === 0;
+                ctx.fillStyle = isBlackTile ? "#111" : "#fff";
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+        if (!isExporting) drawGuide();
+    }
+    function drawGuide() {
+        const center = getCenter();
+        const ox = center.x - (tileSize/2); const oy = center.y - (tileSize/2);
+        ctx.save(); ctx.translate(ox, oy);
+        ctx.setLineDash([4, 6]); ctx.lineWidth = 2; ctx.strokeStyle = "rgba(128, 128, 128, 0.5)";
+        ctx.beginPath(); edgeBottom.forEach((p, i) => i===0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)); ctx.stroke();
+        ctx.beginPath(); edgeLeft.forEach((p, i) => i===0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)); ctx.stroke();
+        ctx.restore();
+    }
+    function getPolygon() {
+        let pts = [...edgeBottom];
+        for(let i = edgeLeft.length - 1; i >= 0; i--) { pts.push({ x: edgeLeft[i].x + tileSize, y: edgeLeft[i].y }); }
+        for(let i = edgeBottom.length - 1; i >= 0; i--) { pts.push({ x: edgeBottom[i].x, y: edgeBottom[i].y - tileSize }); }
+        pts = pts.concat(edgeLeft);
+        return pts;
+    }
+    function getPos(e) {
+        const center = getCenter();
+        const ox = center.x - (tileSize/2); const oy = center.y - (tileSize/2);
+        let cx, cy;
+        if(e.touches) { cx = e.touches[0].clientX; cy = e.touches[0].clientY; } 
+        else { cx = e.clientX; cy = e.clientY; }
+        return { x: cx - ox, y: cy - oy };
+    }
+    function start(e) {
+        const p = getPos(e);
+        const distBottom = Math.abs(p.y - tileSize); const distLeft = Math.abs(p.x);
+        const THRESHOLD = 40; 
+        if ((distBottom < THRESHOLD && p.x >= -20 && p.x <= tileSize+20) || (distLeft < THRESHOLD && p.y >= -20 && p.y <= tileSize+20)) { saveState(); }
+        if (distBottom < THRESHOLD && p.x >= -20 && p.x <= tileSize+20) { dragMode = 'bottom'; currentPath = [{x:0, y:tileSize}]; isDragging = true; } 
+        else if (distLeft < THRESHOLD && p.y >= -20 && p.y <= tileSize+20) { dragMode = 'left'; currentPath = [{x:0, y:0}]; isDragging = true; }
+    }
+    function move(e) {
+        if (!isDragging) return;
+        e.preventDefault(); const p = getPos(e); currentPath.push(p);
+        if (dragMode === 'bottom') edgeBottom = [...currentPath, {x:tileSize, y:tileSize}];
+        else if (dragMode === 'left') edgeLeft = [...currentPath, {x:0, y:tileSize}];
+        draw();
+    }
+    function end(e) {
+        if (!isDragging) return;
+        if (dragMode === 'bottom') edgeBottom = [...currentPath, {x:tileSize, y:tileSize}];
+        else if (dragMode === 'left') edgeLeft = [...currentPath, {x:0, y:tileSize}];
+        isDragging = false; dragMode = null; currentPath = [];
+        draw();
+    }
+    function resetShape() { saveState(); initShapes(); }
+    canvas.addEventListener('mousedown', start);
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', end);
+    canvas.addEventListener('touchstart', start, {passive: false});
+    window.addEventListener('touchmove', move, {passive: false});
+    window.addEventListener('touchend', end);
+    resize(); initShapes();
+</script>
+</body>
+</html>
+</textarea>
+
+<textarea id="source2" style="display:none;">
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <style>
+        body { margin: 0; overflow: hidden; background: #ffffff; touch-action: none; }
+        canvas { display: block; }
+        #ui {
+            position: absolute; bottom: 30px; left: 0; width: 100%;
+            text-align: center; pointer-events: none;
+            font-family: sans-serif; font-size: 14px; color: #000;
+        }
+        .btn {
+            background: #000000; padding: 10px 24px; border-radius: 30px;
+            color: #ffffff; font-weight: bold; border: 1px solid #000;
+            pointer-events: auto; cursor: pointer; user-select: none;
+            display: inline-block; margin: 0 8px;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.2);
+            font-size: 12px;
+        }
+        .btn:active { transform: scale(0.95); background: #333; }
+        .hint { display: block; margin-bottom: 15px; font-size: 11px; color: #555; letter-spacing: 1px; }
+    </style>
+</head>
+<body>
+<div id="ui">
+    <span class="hint"></span>
+    <span class="btn" onclick="undo()">UNDO</span>
+    <span class="btn" onclick="resetShape()">RESET</span>
+    <span class="btn" onclick="saveImage()">SAVE</span>
+</div>
+<canvas id="myCanvas"></canvas>
+<script>
+    const canvas = document.getElementById('myCanvas');
+    const ctx = canvas.getContext('2d');
+    let width, height;
+    const tileSize = 160; const ANGLE = Math.PI / 3; 
+    const SIN60 = Math.sin(ANGLE); const COS60 = Math.cos(ANGLE);
+    const termX = tileSize * COS60; const termY = tileSize * SIN60;
+    let edgeDataH = []; let edgeDataV = []; let edgeDataD = [];
+    let historyStack = []; let isDragging = false; let activeEdge = null;
+
+    function initShapes() {
+        const steps = 60; edgeDataH = []; edgeDataV = []; edgeDataD = [];
+        for(let i=0; i<=steps; i++) {
+            edgeDataH.push({x: (tileSize * i)/steps, y: 0});
+            edgeDataV.push({x: (tileSize * i)/steps, y: 0});
+            edgeDataD.push({x: (tileSize * i)/steps, y: 0});
+        }
+        historyStack = []; draw();
+    }
+    function resize() {
+        width = window.innerWidth; height = window.innerHeight;
+        canvas.width = width; canvas.height = height;
+        draw();
+    }
+    window.addEventListener('resize', resize);
+    function getCenter() { return { x: width/2, y: height/2 }; }
+    function saveState() {
+        historyStack.push({ h: JSON.parse(JSON.stringify(edgeDataH)), v: JSON.parse(JSON.stringify(edgeDataV)), d: JSON.parse(JSON.stringify(edgeDataD)) });
+        if (historyStack.length > 50) historyStack.shift();
+    }
+    function undo() {
+        if (historyStack.length === 0) return;
+        const state = historyStack.pop();
+        edgeDataH = state.h; edgeDataV = state.v; edgeDataD = state.d;
+        draw();
+    }
+    function saveImage() {
+        const ui = document.getElementById('ui'); ui.style.display = 'none'; activeEdge = null; draw(); 
+        const link = document.createElement('a');
+        link.download = "escher-solid-" + Date.now() + ".png";
+        link.href = canvas.toDataURL("image/png");
+        link.click();
+        ui.style.display = 'block';
+    }
+    window.addEventListener('keydown', (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key === 'z') { e.preventDefault(); undo(); }
+    });
+    function transformEdge(baseData, p1, p2) {
+        const dx = p2.x - p1.x; const dy = p2.y - p1.y;
+        const len = Math.hypot(dx, dy); const angle = Math.atan2(dy, dx); const scale = len / tileSize;
+        return baseData.map(p => {
+            const rx = p.x * scale; const ry = p.y * scale;
+            const rotX = rx * Math.cos(angle) - ry * Math.sin(angle);
+            const rotY = rx * Math.sin(angle) + ry * Math.cos(angle);
+            return { x: p1.x + rotX, y: p1.y + rotY };
+        });
+    }
+    function draw() {
+        ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, width, height);
+        const center = getCenter();
+        const rangeX = Math.ceil(width / tileSize) + 2; const rangeY = Math.ceil(height / (tileSize * SIN60)) + 3;
+        const ox = center.x - (tileSize/2 - termX/2); const oy = center.y - (termY/2);
+        for(let j = -rangeY; j <= rangeY; j++) {
+            for(let i = -rangeX; i <= rangeX; i++) {
+                const gridX = i * tileSize + j * termX; const gridY = j * termY;
+                ctx.save(); ctx.translate(ox + gridX, oy + gridY);
+                const P_BL = {x:0, y:termY}; const P_BR = {x:tileSize, y:termY};
+                const P_TL = {x:termX, y:0}; const P_TR = {x:tileSize+termX, y:0};
+                const edgeLeft = transformEdge(edgeDataV, P_TL, P_BL);
+                const edgeBottom = transformEdge(edgeDataH, P_BL, P_BR);
+                const edgeDiagB = transformEdge(edgeDataD, P_BR, P_TL);
+                const edgeDiagW = transformEdge(edgeDataD, P_TL, P_BR);
+                const edgeRight = transformEdge(edgeDataV, P_BR, P_TR);
+                const edgeTop = transformEdge(edgeDataH, P_TR, P_TL);
+                ctx.fillStyle = "#111"; ctx.strokeStyle = "#111"; ctx.lineWidth = 1.0; ctx.lineJoin = "round";
+                ctx.beginPath(); let startP = null;
+                edgeLeft.forEach((p, k) => { if(k===0) { ctx.moveTo(p.x, p.y); startP = p; } else ctx.lineTo(p.x, p.y); });
+                edgeBottom.forEach((p, k) => ctx.lineTo(p.x, p.y)); edgeDiagB.forEach((p, k) => ctx.lineTo(p.x, p.y));
+                if(startP) ctx.lineTo(startP.x, startP.y);
+                ctx.fill(); ctx.stroke();
+                ctx.fillStyle = "#fff"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.0; ctx.lineJoin = "round";
+                ctx.beginPath(); startP = null;
+                edgeDiagW.forEach((p, k) => { if(k===0) { ctx.moveTo(p.x, p.y); startP = p; } else ctx.lineTo(p.x, p.y); });
+                edgeRight.forEach((p, k) => ctx.lineTo(p.x, p.y)); edgeTop.forEach((p, k) => ctx.lineTo(p.x, p.y));
+                if(startP) ctx.lineTo(startP.x, startP.y);
+                ctx.fill(); ctx.stroke();
+                ctx.restore();
+            }
+        }
+        drawGuide(ox, oy);
+    }
+    function drawGuide(ox, oy) {
+        ctx.save(); ctx.translate(ox, oy);
+        const P_BL = {x:0, y:termY}; const P_BR = {x:tileSize, y:termY}; const P_TL = {x:termX, y:0};
+        const drawPath = (pts, isActive) => {
+            if (!isActive && !isDragging) return;
+            ctx.beginPath(); pts.forEach((p, i) => i===0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
+            
+            // ★統一: 点線（dashed）にする
+            ctx.setLineDash([4, 6]);
+            
+            if(isActive) {
+                // 赤(#ff4444)を廃止し、グレー系に変更
+                ctx.strokeStyle = "rgba(100, 100, 100, 0.8)"; 
+                ctx.lineWidth = 2;
+                ctx.stroke();
+            } else if(isDragging) {
+                ctx.strokeStyle = "rgba(0,0,0,0.15)";
+                ctx.lineWidth = 1;
+                ctx.stroke();
+            }
+        };
+        drawPath(transformEdge(edgeDataH, P_BL, P_BR), activeEdge === 'H');
+        drawPath(transformEdge(edgeDataV, P_TL, P_BL), activeEdge === 'V');
+        drawPath(transformEdge(edgeDataD, P_TL, P_BR), activeEdge === 'D');
+        if(!isDragging){
+            ctx.fillStyle = "rgba(0,0,0,0.3)";
+            [P_BL, P_BR, P_TL].forEach(p => { ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, Math.PI*2); ctx.fill(); });
+        }
+        ctx.restore();
+    }
+    function getLocalPos(e) {
+        const center = getCenter();
+        const ox = center.x - (tileSize/2 - termX/2); const oy = center.y - (termY/2);
+        let cx, cy;
+        if(e.touches) { cx = e.touches[0].clientX; cy = e.touches[0].clientY; } else { cx = e.clientX; cy = e.clientY; }
+        return { x: cx - ox, y: cy - oy };
+    }
+    function getDistToLine(px, py, x1, y1, x2, y2) {
+        const dx = x2 - x1; const dy = y2 - y1; const len2 = dx*dx + dy*dy;
+        if (len2 === 0) return { dist: Infinity, t: 0, offset: 0 };
+        let t = ((px - x1) * dx + (py - y1) * dy) / len2; t = Math.max(0, Math.min(1, t));
+        const projX = x1 + t * dx; const projY = y1 + t * dy;
+        const cross = ((px - x1) * -dy + (py - y1) * dx) / Math.sqrt(len2);
+        return { dist: Math.hypot(px - projX, py - projY), t, offset: cross };
+    }
+    function determineActiveEdge(p) {
+        const P_BL = {x:0, y:termY}; const P_BR = {x:tileSize, y:termY}; const P_TL = {x:termX, y:0};
+        const dH = getDistToLine(p.x, p.y, P_BL.x, P_BL.y, P_BR.x, P_BR.y);
+        const dV = getDistToLine(p.x, p.y, P_TL.x, P_TL.y, P_BL.x, P_BL.y);
+        const dD = getDistToLine(p.x, p.y, P_TL.x, P_TL.y, P_BR.x, P_BR.y);
+        const limit = 40; let minDist = limit; let edge = null; let info = null;
+        if (dH.dist < minDist) { minDist = dH.dist; edge = 'H'; info = dH; }
+        if (dV.dist < minDist) { minDist = dV.dist; edge = 'V'; info = dV; }
+        if (dD.dist < minDist) { minDist = dD.dist; edge = 'D'; info = dD; }
+        return { edge, info };
+    }
+    function start(e) {
+        const p = getLocalPos(e); const res = determineActiveEdge(p);
+        if (res.edge) { saveState(); isDragging = true; activeEdge = res.edge; updatePath(res.info); }
+    }
+    function move(e) {
+        const p = getLocalPos(e);
+        if (!isDragging) {
+            const res = determineActiveEdge(p);
+            if (activeEdge !== res.edge) { activeEdge = res.edge; draw(); }
+            return;
+        }
+        e.preventDefault();
+        const P_BL = {x:0, y:termY}, P_BR = {x:tileSize, y:termY}, P_TL = {x:termX, y:0};
+        let info;
+        if(activeEdge==='H') info = getDistToLine(p.x, p.y, P_BL.x, P_BL.y, P_BR.x, P_BR.y);
+        else if(activeEdge==='V') info = getDistToLine(p.x, p.y, P_TL.x, P_TL.y, P_BL.x, P_BL.y);
+        else info = getDistToLine(p.x, p.y, P_TL.x, P_TL.y, P_BR.x, P_BR.y);
+        updatePath(info);
+    }
+    function updatePath(info) {
+        let targetArray;
+        if (activeEdge === 'H') targetArray = edgeDataH;
+        else if (activeEdge === 'V') targetArray = edgeDataV;
+        else if (activeEdge === 'D') targetArray = edgeDataD;
+        const steps = targetArray.length - 1;
+        const centerIdx = Math.round(info.t * steps); const radius = 12; 
+        for (let i = -radius; i <= radius; i++) {
+            const idx = centerIdx + i;
+            if (idx > 0 && idx < steps) {
+                const dist = Math.abs(i) / radius;
+                const influence = (Math.cos(dist * Math.PI) + 1) / 2;
+                targetArray[idx].y = info.offset * influence;
+                const symIdx = steps - idx;
+                targetArray[symIdx].y = -targetArray[idx].y;
+            }
+        }
+        draw();
+    }
+    function end(e) { isDragging = false; draw(); }
+    function resetShape() { saveState(); initShapes(); }
+    canvas.addEventListener('mousedown', start);
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', end);
+    canvas.addEventListener('touchstart', start, {passive: false});
+    window.addEventListener('touchmove', move, {passive: false});
+    window.addEventListener('touchend', end);
+    resize(); initShapes();
+</script>
+</body>
+</html>
+</textarea>
+
+<script>
+    function loadFrames() {
+        const frame1 = document.getElementById('frame1');
+        const code1 = document.getElementById('source1').value;
+        frame1.srcdoc = code1;
+
+        const frame2 = document.getElementById('frame2');
+        const code2 = document.getElementById('source2').value;
+        frame2.srcdoc = code2;
+    }
+
+    function switchTab(index) {
+        const frames = document.querySelectorAll('iframe');
+        const btns = document.querySelectorAll('.tab-btn');
+
+        frames.forEach((f, i) => {
+            if (i === index) {
+                f.classList.add('active');
+            } else {
+                f.classList.remove('active');
+            }
+        });
+
+        btns.forEach((b, i) => {
+            if (i === index) {
+                b.classList.add('active');
+            } else {
+                b.classList.remove('active');
+            }
+        });
+    }
+
+    loadFrames();
+</script>
+
+</body>
+</html>
